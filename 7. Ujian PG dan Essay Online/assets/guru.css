@@ -311,3 +311,34 @@ body.guru {
 .guru .pill.st-TERKIRIM { background: var(--g-primary-50); color: var(--g-primary); }
 .guru .pill.st-LOGIN { background: var(--g-success-50); color: var(--g-success); }
 .guru .tbl code { font-family: Consolas, "Courier New", monospace; font-size: .88rem; background: var(--g-surface-2); padding: 1px 6px; border-radius: 4px; }
+
+/* =========================================================
+   PERBAIKAN SCROLL — hanya mengatur cara menggulir.
+   Tabel punya area gulir sendiri (atas-bawah & kiri-kanan),
+   halaman tidak ikut tergulir, judul kolom tetap terlihat.
+   ========================================================= */
+.guru .table-wrap {
+  overflow: auto;
+  max-height: max(300px, calc(100vh - 140px));
+  max-height: max(300px, calc(100dvh - 140px));
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: auto; scrollbar-color: #b8c2d1 transparent;
+}
+.guru .table-wrap .tbl thead th { z-index: 2; box-shadow: inset 0 -1px 0 var(--g-border); }
+.guru .imp-tabel { max-height: 46vh; } /* tabel pratinjau import tetap setinggi semula */
+.guru .table-wrap::-webkit-scrollbar { width: 12px; height: 12px; }
+.guru .table-wrap::-webkit-scrollbar-thumb { background: #b8c2d1; border-radius: 8px; border: 3px solid #fff; }
+.guru .table-wrap::-webkit-scrollbar-thumb:hover { background: #8e9bb0; }
+.guru .table-wrap::-webkit-scrollbar-corner { background: transparent; }
+/* Menu samping (laptop): bila lebih tinggi dari layar, bisa digulir sendiri */
+@media (min-width: 901px) {
+  .g-nav { max-height: calc(100vh - 98px); max-height: calc(100dvh - 98px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+}
+/* Jendela pop-up: isi digulir di dalam jendela, halaman di belakang diam */
+.guru .modal { overscroll-behavior: contain; }
+body.guru:has(.modal-wrap) { overflow: hidden; }
+@media (max-width: 600px) {
+  .guru .table-wrap { max-height: max(280px, calc(100dvh - 120px)); }
+  .guru .imp-tabel { max-height: 46vh; }
+}
