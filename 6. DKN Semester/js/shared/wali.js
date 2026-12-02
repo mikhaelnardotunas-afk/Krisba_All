@@ -3,7 +3,8 @@ import { get, put, qs } from '../api.js';
 import { App } from '../app.js';
 import { icon, esc, toast, errorToast, openModal, $, $$, busy, fmtNum, confirmDialog } from '../ui.js';
 import { listKoma, listBaris, buildKokurikuler } from './describe.js';
-import { exportWorkbook } from './xlsx.js';
+import { exportWorkbook, normHeader } from './xlsx.js';
+import { excelButtons, bindExcel, pickFile, readRows, studentMatcher, clientPreview } from './importer.js';
 
 const on = v => v === '1' || v === 1 || v === true;
 
@@ -71,7 +72,7 @@ export async function mountWali(root, { classId, semesterId, isAdmin = false, cl
     const st = data.students;
     let filled = 0;
     if (tab === 'hadir') {
-      tools.innerHTML = `${efektif ? `<button class="btn btn-sm" data-tool="auto">${icon('zap', 'icon-sm')}Isi Hadir otomatis (${efektif} hari efektif)</button>` : '<span class="soft" style="font-size:12px">Atur hari efektif di Pengaturan Sekolah untuk mengisi Hadir otomatis</span>'}<button class="btn btn-sm" data-tool="zero">${icon('check', 'icon-sm')}Kosong → 0</button><button class="btn btn-sm" data-tool="xls">${icon('download', 'icon-sm')}Excel</button>`;
+      tools.innerHTML = `${efektif ? `<button class="btn btn-sm" data-tool="auto">${icon('zap', 'icon-sm')}Isi Hadir otomatis (${efektif} hari efektif)</button>` : '<span class="soft" style="font-size:12px">Atur hari efektif di Pengaturan Sekolah untuk mengisi Hadir otomatis</span>'}<button class="btn btn-sm" data-tool="zero">${icon('check', 'icon-sm')}Kosong → 0</button>`;
       tbl.innerHTML = `<thead><tr><th>No</th><th>Nama Siswa</th><th>Hadir</th><th>Sakit</th><th>Izin</th><th>Tanpa Ket.</th><th>% Hadir</th></tr></thead><tbody>${st.map((x, i) => {
         const a = ['present', 'sick', 'permit', 'absent'].map(f => cur(x, 'attendance', f));
         if (a.slice(1).some(v => v !== null && v !== undefined && v !== '')) filled++;
@@ -109,6 +110,73 @@ export async function mountWali(root, { classId, semesterId, isAdmin = false, cl
       }).join('')}</tbody>`;
     }
     $('#w-prog', root).innerHTML = `${icon('checkCircle', 'icon-sm')} ${filled}/${st.length} siswa terisi`;
+    tools.insertAdjacentHTML('beforeend', excelButtons({ size: 'sm', imp: !locked }));
+    bindExcel(tools, { template: templateXlsx, import: locked ? null : importXlsx, export: exportXlsx });
+  }
+
+  // ---------- Excel per tab (template berisi data saat ini, impor dicocokkan via NISN/NIS/nama) ----------
+  function tabSpec() {
+    const fld = (h, a, p, f, kind) => ({ h, a, get: x => cur(x, p, f) ?? '', set: (x, v) => patch(x.id, p, f, kind === 'num' ? (v === '' ? null : Number(v)) : v), kind });
+    const pickOpt = list => v => { if (v === '' || !list.length) return v; const m = list.find(o => o.toLowerCase() === v.toLowerCase()); if (!m) throw new Error(`"${v}" bukan pilihan (${list.join(', ')})`); return m; };
+    if (tab === 'hadir') return { name: 'Kehadiran', cols: [fld('HADIR', ['hadir'], 'attendance', 'present', 'num'), fld('SAKIT', ['sakit', 's'], 'attendance', 'sick', 'num'), fld('IZIN', ['izin', 'ijin', 'i'], 'attendance', 'permit', 'num'), fld('TANPA KETERANGAN', ['tanpaketerangan', 'tanpaket', 'tidakhadir', 'alpa', 'a'], 'attendance', 'absent', 'num')],
+      notes: ['Isi jumlah hari (bilangan bulat 0-366).', efektif ? `Hari efektif semester: ${efektif}.` : 'Hari efektif dapat diatur admin di Pengaturan Sekolah.'] };
+    if (tab === 'kokurikuler') return { name: 'Kokurikuler', cols: [{ ...fld('NILAI', ['nilai', 'nilaikokurikuler', 'predikat'], 'card', 'cocurricular_grade'), norm: pickOpt(optsK) }, { ...fld('DIMENSI SUDAH BAIK', ['dimensisudahbaik', 'sudahbaik', 'dimensikuat', 'kuat'], 'card', 'cocurricular_strong'), norm: pickOpt(dims) }, { ...fld('PERLU PENGUATAN', ['perlupenguatan', 'dimensiperlupenguatan', 'lemah'], 'card', 'cocurricular_weak'), norm: pickOpt(dims) }, fld('DESKRIPSI', ['deskripsi', 'deskripsimanual'], 'card', 'cocurricular_desc')],
+      lists: [['Pilihan NILAI', optsK], ['Pilihan DIMENSI', dims]], notes: ['NILAI & DIMENSI diisi sesuai pilihan (lihat sheet Pilihan).', 'DESKRIPSI kosong = kalimat disusun otomatis dari nilai & dimensi.'] };
+    if (tab === 'ekskul') return { name: 'Ekstrakurikuler', cols: data.extracurriculars.map(e => ({ h: e.name.toUpperCase(), a: [normHeader(e.name)], get: x => ekCur(x, e.id).grade || '', norm: pickOpt(optsE), set: (x, v) => { if (!dirty.has(x.id)) dirty.set(x.id, { attendance: {}, card: {}, ekskul: {} }); dirty.get(x.id).ekskul[e.id] = { grade: v, description: '' }; } })),
+      lists: [['Pilihan NILAI', optsE]], notes: ['Isi nilai pada kolom ekstrakurikuler yang diikuti siswa; kosongkan bila tidak ikut.'] };
+    if (tab === 'catatan') return { name: 'Catatan', cols: [fld('CATATAN WALI KELAS', ['catatanwalikelas', 'catatan', 'catatanwali'], 'card', 'homeroom_note'), fld('KEPUTUSAN', ['keputusan', 'keputusankenaikan'], 'card', 'decision'), ...(isAdmin ? [fld('TANGGAPAN ORANG TUA', ['tanggapanorangtua', 'tanggapan'], 'card', 'parent_response'), fld('NO RAPOR', ['norapor', 'nomorrapor'], 'card', 'report_number')] : [])],
+      notes: ['KEPUTUSAN hanya untuk semester genap; kosong = memakai teks keputusan bawaan sekolah.'] };
+    return { name: 'Sikap', cols: [fld('PREDIKAT SPIRITUAL', ['predikatspiritual'], 'card', 'spiritual_pred'), fld('DESKRIPSI SPIRITUAL', ['deskripsispiritual'], 'card', 'spiritual_desc'), fld('PREDIKAT SOSIAL', ['predikatsosial'], 'card', 'social_pred'), fld('DESKRIPSI SOSIAL', ['deskripsisosial'], 'card', 'social_desc')],
+      notes: ['Kosongkan untuk memakai predikat & deskripsi bawaan sekolah.'] };
+  }
+  const xname = (k, sp) => `${k}_${sp.name}_${className || 'Kelas'}.xlsx`.replace(/[^\w.-]+/g, '_');
+  const baseHead = ['NO', 'NISN', 'NIS', 'NAMA'];
+  const baseRow = (x, i) => [x.roll_no || i + 1, x.nisn || '', x.nis || '', x.name];
+  async function templateXlsx() {
+    const sp = tabSpec();
+    const sheets = [{ name: 'Data', headers: [...baseHead, ...sp.cols.map(c => c.h)], rows: data.students.map((x, i) => [...baseRow(x, i), ...sp.cols.map(c => c.get(x))]), textCols: [1, 2], widths: [5, 14, 10, 32, ...sp.cols.map(c => (c.kind === 'num' ? 10 : 28))] }];
+    (sp.lists || []).forEach(([n, l]) => sheets.push({ name: n, headers: [n.replace('Pilihan ', '')], rows: l.map(v => [v]), widths: [60] }));
+    sheets.push({ name: 'Petunjuk', headers: ['Petunjuk Pengisian'], rows: [[`${sp.name} · Kelas ${className} · ${App.semLabel()}`], ['Siswa dicocokkan berdasarkan NISN, NIS, lalu nama. Jangan mengubah judul kolom.'], ...sp.notes.map(n => [n]), ['Sel yang dikosongkan akan mengosongkan isian tersebut. Hapus kolomnya bila tidak ingin mengubah isian itu.']], widths: [110] });
+    await exportWorkbook(xname('Template', sp), sheets);
+    toast('Template diunduh', 'success');
+  }
+  async function exportXlsx() {
+    const sp = tabSpec();
+    await exportWorkbook(xname('Ekspor', sp), [{ name: sp.name, title: `${sp.name.toUpperCase()} KELAS ${className}`, subtitle: App.semLabel(), headers: [...baseHead, ...sp.cols.map(c => c.h)], rows: data.students.map((x, i) => [...baseRow(x, i), ...sp.cols.map(c => c.get(x))]), textCols: [1, 2], widths: [5, 14, 10, 32, ...sp.cols.map(c => (c.kind === 'num' ? 10 : 30))], wrap: true }]);
+  }
+  async function importXlsx() {
+    const sp = tabSpec();
+    const map = { nisn: ['nisn'], nis: ['nis'], name: ['nama', 'namasiswa', 'namalengkap'] };
+    sp.cols.forEach((c, i) => { map['c' + i] = c.a; });
+    const f = await pickFile();
+    if (!f) return;
+    const { rows, missing } = await readRows(f, map);
+    const cols = sp.cols.map((c, i) => [c, 'c' + i]).filter(([, k]) => !missing.includes(k));
+    if (!cols.length) throw new Error(`Kolom ${sp.name} tidak ditemukan di file. Gunakan template tab ${sp.name}.`);
+    const find = studentMatcher(data.students);
+    const seen = new Set();
+    const items = rows.map(r => {
+      const x = find(r);
+      if (!x) return { row: r._row, label: r.name || r.nisn, action: 'error', msg: 'Siswa tidak ditemukan di kelas ini' };
+      if (seen.has(x.id)) return { row: r._row, label: x.name, action: 'error', msg: 'Siswa muncul dua kali' };
+      seen.add(x.id);
+      const changes = [];
+      try {
+        cols.forEach(([c, k]) => {
+          let v = String(r[k] ?? '').trim();
+          if (c.kind === 'num' && v !== '') { const n = Number(v.replace(',', '.')); if (!Number.isInteger(n) || n < 0 || n > 366) throw new Error(`${c.h}: "${v}" harus bilangan bulat 0-366`); v = String(n); }
+          if (c.norm) v = c.norm(v);
+          if (v !== String(c.get(x) ?? '').trim()) changes.push([c, v]);
+        });
+      } catch (er) { return { row: r._row, label: x.name, action: 'error', msg: er.message }; }
+      if (!changes.length) return { row: r._row, label: x.name, action: 'skip', msg: 'Tidak berubah' };
+      return { row: r._row, label: x.name, action: 'update', msg: changes.map(([c, v]) => `${c.h}: ${v === '' ? '(kosong)' : v.length > 40 ? v.slice(0, 40) + '…' : v}`).join('; '), x, changes };
+    });
+    clientPreview({ title: `Pratinjau Impor ${sp.name}`, fileName: f.name, items, missing: missing.filter(k => /^c\d+$/.test(k)).map(k => sp.cols[Number(k.slice(1))].h), applyLabel: 'Terapkan & simpan', onApply: async go => {
+      go.forEach(it => it.changes.forEach(([c, v]) => c.set(it.x, v)));
+      drawTab(); updateSave();
+      await save();
+    } });
   }
 
   function pct(x) {
@@ -156,9 +224,6 @@ export async function mountWali(root, { classId, semesterId, isAdmin = false, cl
     if (t.dataset.tool === 'zero') {
       st.forEach(x => ['sick', 'permit', 'absent'].forEach(f => { const v = cur(x, 'attendance', f); if (v === null || v === undefined || v === '') patch(x.id, 'attendance', f, 0); }));
       drawTab();
-    }
-    if (t.dataset.tool === 'xls') {
-      exportWorkbook(`Kehadiran_${className}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Kehadiran', title: 'REKAP KEHADIRAN ' + className, subtitle: App.semLabel(), headers: ['NO', 'NISN', 'NIS', 'NAMA', 'KELAS', 'HADIR', 'SAKIT', 'IZIN', 'TIDAK HADIR'], rows: st.map((x, i) => [x.roll_no || i + 1, x.nisn || '', x.nis || '', x.name, className, ...['present', 'sick', 'permit', 'absent'].map(f => cur(x, 'attendance', f) ?? '')]), textCols: [1, 2], widths: [5, 13, 10, 32, 8, 8, 8, 8, 12] }]);
     }
     if (t.dataset.tool === 'massK' || t.dataset.tool === 'massE' || t.dataset.tool === 'massC') massDialog(t.dataset.tool);
   });

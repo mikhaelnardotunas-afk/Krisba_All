@@ -8,6 +8,7 @@ import { printHtml, makePdf, wordBlob, PAPERS, kopHtml, signatureHtml } from '..
 import { mountWali } from '../shared/wali.js';
 import { mountDeskripsi } from '../shared/deskripsi.js';
 import { exportWorkbook } from '../shared/xlsx.js';
+import { excelButtons, bindExcel, pickFile, readRows, studentMatcher, clientPreview } from '../shared/importer.js';
 
 // ===================== CETAK RAPOR =====================
 export async function raporPage(el, params) {
@@ -156,7 +157,7 @@ export async function pickupPage(el) {
   const count = () => { const r = rows(); return { sudah: r.filter(x => x.status === 'Sudah').length, total: r.length }; };
   const c0 = count();
   el.innerHTML = pageHead('Pengambilan Rapor', `${esc(App.semLabel())} · Catat siswa/orang tua yang mengambil rapor.`,
-    `<button class="btn" id="p-wa">${icon('copy')}Pengumuman WA (belum ambil)</button><button class="btn" id="p-print">${icon('printer')}Cetak</button><button class="btn" id="p-xls">${icon('download')}Excel</button>`) + `
+    `<button class="btn" id="p-wa">${icon('copy')}Pengumuman WA (belum ambil)</button><button class="btn" id="p-print">${icon('printer')}Cetak</button>${excelButtons()}`) + `
     <div class="stats"><div class="stat"><div class="stat-icon green">${icon('checkCircle', 'icon-lg')}</div><div><div class="stat-value" id="p-s">${c0.sudah}</div><div class="stat-label">Sudah mengambil</div></div></div>
       <div class="stat"><div class="stat-icon red">${icon('alert', 'icon-lg')}</div><div><div class="stat-value" id="p-b">${c0.total - c0.sudah}</div><div class="stat-label">Belum mengambil</div></div></div></div>
     <div class="card"><div class="card-body" id="tbl"></div></div>`;
@@ -197,7 +198,40 @@ export async function pickupPage(el) {
     belum.forEach(r => { (byC[r.class_name] = byC[r.class_name] || []).push(r.name); });
     copyText(`*PENGUMUMAN PENGAMBILAN RAPOR*\n${App.settings.nama_sekolah} · ${App.semLabel()}\n\nSiswa yang rapornya belum diambil:\n` + Object.entries(byC).map(([c, l]) => `\n*Kelas ${c}*\n${l.map((n, i) => `${i + 1}. ${n}`).join('\n')}`).join('\n') + '\n\nMohon orang tua/wali segera mengambil rapor di sekolah. Terima kasih.');
   };
-  $('#p-xls', el).onclick = () => exportWorkbook('Pengambilan_Rapor.xlsx', [{ name: 'Pengambilan', title: 'PENGAMBILAN RAPOR', subtitle: App.semLabel(), headers: ['Kelas', 'NISN', 'Nama', 'Status', 'Waktu', 'Pengambil', 'Hubungan', 'No HP', 'Catatan', 'Petugas'], rows: dt.filtered().map(r => [r.class_name, r.nisn || '', r.name, r.status, r.picked_at || '', r.picker_name || '', r.relation || '', r.phone || '', r.note || '', r.officer || '']), textCols: [1, 7], widths: [8, 13, 30, 8, 18, 22, 12, 14, 24, 18], highlight: (ri, c, v) => (c === 3 ? (v === 'Sudah' ? 'DCFCE7' : 'FEE2E2') : null) }]);
+  const exportPickup = () => exportWorkbook('Pengambilan_Rapor.xlsx', [{ name: 'Pengambilan', title: 'PENGAMBILAN RAPOR', subtitle: App.semLabel(), headers: ['Kelas', 'NISN', 'Nama', 'Status', 'Waktu', 'Pengambil', 'Hubungan', 'No HP', 'Catatan', 'Petugas'], rows: dt.filtered().map(r => [r.class_name, r.nisn || '', r.name, r.status, r.picked_at || '', r.picker_name || '', r.relation || '', r.phone || '', r.note || '', r.officer || '']), textCols: [1, 7], widths: [8, 13, 30, 8, 18, 22, 12, 14, 24, 18], highlight: (ri, c, v) => (c === 3 ? (v === 'Sudah' ? 'DCFCE7' : 'FEE2E2') : null) }]);
+  const PH = ['KELAS', 'NISN', 'NAMA', 'STATUS', 'PENGAMBIL', 'HUBUNGAN', 'NO HP', 'CATATAN'];
+  bindExcel(el, {
+    export: exportPickup,
+    template: () => exportWorkbook('Template_Pengambilan_Rapor.xlsx', [
+      { name: 'Data', headers: PH, rows: dt.filtered().map(r => [r.class_name, r.nisn || '', r.name, r.status, r.picker_name || '', r.relation || '', r.phone || '', r.note || '']), textCols: [1, 6], widths: [8, 14, 32, 9, 24, 14, 15, 30] },
+      { name: 'Petunjuk', headers: ['Petunjuk Pengisian'], rows: [['STATUS diisi Sudah atau Belum.'], ['PENGAMBIL kosong = nama orang tua dari data siswa. HUBUNGAN: Orang tua, Ayah, Ibu, Wali, Kakak, Siswa sendiri, Lainnya.'], ['Siswa dicocokkan berdasarkan NISN, lalu nama.'], ['Mengubah status Sudah → Belum akan menghapus catatan pengambilan siswa tersebut.']], widths: [110] }
+    ]),
+    import: async () => {
+      const f = await pickFile();
+      if (!f) return;
+      const { rows: data, missing } = await readRows(f, { nisn: ['nisn'], nis: ['nis'], name: ['nama', 'namasiswa'], status: ['status'], picker_name: ['pengambil', 'namapengambil'], relation: ['hubungan'], phone: ['nohp', 'hp', 'telepon'], note: ['catatan', 'keterangan'] });
+      if (missing.includes('status')) throw new Error('Kolom STATUS wajib ada. Gunakan template yang disediakan.');
+      const list = rows();
+      const find = studentMatcher(list.map(r => ({ ...r, id: r.student_id })));
+      const items = data.map(r => {
+        const x = find(r);
+        if (!x) return { row: r._row, label: r.name || r.nisn, action: 'error', msg: 'Siswa tidak ditemukan pada semester ini' };
+        const st = /^(sudah|ya|y|1|diambil|ok)$/i.test(r.status) ? 'Sudah' : /^(belum|tidak|n|0|-)?$/i.test(r.status) ? 'Belum' : null;
+        if (!st) return { row: r._row, label: x.name, action: 'error', msg: `Status "${r.status}" harus Sudah/Belum` };
+        if (st === 'Belum') return x.status === 'Sudah' ? { row: r._row, label: x.name, action: 'update', msg: 'Batalkan catatan pengambilan', del: x.student_id } : { row: r._row, label: x.name, action: 'skip', msg: 'Belum' };
+        const v = { student_id: x.student_id, status: 'Sudah', picked_at: x.picked_at || undefined, picker_name: r.picker_name || x.picker_name || x.parent_name || 'Orang tua/wali', relation: r.relation || x.relation || 'Orang tua', phone: r.phone ?? x.phone ?? x.parent_phone ?? '', note: r.note ?? x.note ?? '' };
+        if (x.status === 'Sudah' && ['picker_name', 'relation', 'phone', 'note'].every(k => String(v[k] || '') === String(x[k] || ''))) return { row: r._row, label: x.name, action: 'skip', msg: 'Tidak berubah' };
+        return { row: r._row, label: x.name, action: x.status === 'Sudah' ? 'update' : 'new', msg: `${v.picker_name} (${v.relation})`, v };
+      });
+      clientPreview({ title: 'Pratinjau Impor Pengambilan Rapor', fileName: f.name, items, missing: missing.filter(k => !['nis', 'nisn', 'name'].includes(k)), onApply: async go => {
+        const up = go.filter(x => x.v).map(x => x.v), dl = go.filter(x => x.del).map(x => x.del);
+        if (up.length) await put('/pickups', { semester_id: App.semester.id, rows: up });
+        if (dl.length) await post('/pickups/delete', { semester_id: App.semester.id, student_ids: dl });
+        toast(`${up.length} dicatat sudah mengambil${dl.length ? `, ${dl.length} dibatalkan` : ''}`, 'success');
+        await reload();
+      } });
+    }
+  });
   $('#p-print', el).onclick = () => openModal({
     title: 'Cetak Pengambilan Rapor', size: 'sm',
     body: `<div class="field mb-2"><label>Jenis cetakan</label><select id="pc-k"><option value="lap">Laporan (sesuai filter)</option><option value="ttd">Daftar tanda tangan per kelas</option><option value="rekap">Rekap per kelas</option></select></div>`,

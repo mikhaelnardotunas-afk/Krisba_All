@@ -50,6 +50,7 @@ const DEFAULT_SETTINGS = {
   tampilkan_peringkat_raport: '1',
   format_nomor_raport: '{NO}/RPT/{KELAS}/{TAHUN}',
   mode_deskripsi: 'template',   // template | otomatis | manual
+  deskripsi_otomatis_bank: '1', // deskripsi siswa yang belum diisi guru otomatis diambil dari bank deskripsi
   format_deskripsi: '{NAMA} {KATA} dalam {DIKUASAI}. dan Perlu Ditingkatkan {DITINGKATKAN}.',
   format_deskripsi_kementerian: 'Menunjukkan penguasaan yang {KATA_KECIL} dalam {DIKUASAI}. Perlu penguatan dalam {DITINGKATKAN}.',
   sikap_spiritual_predikat: 'Baik',
@@ -316,7 +317,7 @@ var SCHEMA = {
   score_revisions: { cols: 'id,assessment_id,category_id,student_id,old_score:n,new_score:n,changed_by,changed_name,role,created_at' },
   score_snapshots: { cols: 'id,assessment_id,student_id,version:n,components_json,final_score:n,complete:n,locked_at,locked_by' },
   grade_scales: { cols: 'id,subject_id,predicate,min_score:n,max_score:n,label,description,sort_order:n' },
-  description_bank: { cols: 'id,subject_id,grade_level,text,created_by,created_at,updated_at' },
+  description_bank: { cols: 'id,subject_id,grade_level,term,kind,text,created_by,created_at,updated_at' },
   teacher_comments: { cols: 'id,student_id,semester_id,subject_id,teacher_id,mastered,improve,custom_text,updated_by,updated_at' },
   report_cards: { cols: 'id,student_id,semester_id,spiritual_pred,spiritual_desc,social_pred,social_desc,cocurricular_grade,cocurricular_strong,cocurricular_weak,cocurricular_desc,homeroom_note,parent_response,decision,report_number,status,finalized_at,finalized_by,updated_by,updated_at' },
   attendance: { cols: 'id,student_id,semester_id,present:n,sick:n,permit:n,absent:n,updated_by,updated_at' },
@@ -2147,35 +2148,96 @@ function r_deleteEkskul(ctx) {
 }
 
 // ===== BANK DESKRIPSI =====
+// Tingkat: 'Semua' | '7'..'12' (menerima VII, Kelas 8, IX A, dsb)
+function normBankGrade(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim().toUpperCase().replace(/^KELAS\s*/, '');
+  if (!s || /^(SEMUA|ALL|-|\*)$/.test(s)) return 'Semua';
+  var rom = { XII: 12, XI: 11, X: 10, IX: 9, VIII: 8, VII: 7, VI: 6, V: 5, IV: 4, III: 3, II: 2, I: 1 };
+  var m = s.match(/^(\d{1,2})/);
+  if (m) return String(Number(m[1]));
+  var r = s.match(/^(XII|XI|IX|X|VIII|VII|VI|IV|V|III|II|I)\b/);
+  if (r) return String(rom[r[1]]);
+  throw bad('Kelas/tingkat "' + v + '" tidak dikenali (isi 7, 8, 9, VII, VIII, IX, atau Semua)');
+}
+// Semester: 'Semua' | '1' (Ganjil) | '2' (Genap)
+function normBankTerm(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim().toUpperCase();
+  if (!s || /^(SEMUA|ALL|-|\*)$/.test(s)) return 'Semua';
+  if (/^(1|I|GANJIL|SEMESTER 1|SEMESTER I|1 \(GANJIL\))$/.test(s) || s.indexOf('GANJIL') >= 0) return '1';
+  if (/^(2|II|GENAP|SEMESTER 2|SEMESTER II|2 \(GENAP\))$/.test(s) || s.indexOf('GENAP') >= 0) return '2';
+  throw bad('Semester "' + v + '" tidak dikenali (isi Ganjil, Genap, 1, 2, atau Semua)');
+}
+// Jenis: '' (bisa keduanya) | 'dikuasai' | 'ditingkatkan'
+function normBankKind(v) {
+  var s = String(v === null || v === undefined ? '' : v).trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (!s || s === 'semua' || s === 'keduanya' || s === 'umum') return '';
+  if (s.indexOf('kuasa') >= 0 || s === 'd' || s === 'kuat' || s === 'baik') return 'dikuasai';
+  if (s.indexOf('tingkat') >= 0 || s.indexOf('perlu') >= 0 || s === 't' || s === 'lemah') return 'ditingkatkan';
+  throw bad('Jenis "' + v + '" tidak dikenali (isi Dikuasai, Ditingkatkan, atau kosong)');
+}
+function bankGrade(d) { return d.grade_level ? String(d.grade_level) : 'Semua'; }
+function bankTerm(d) { return d.term ? String(d.term) : 'Semua'; }
+// Bank deskripsi yang berlaku untuk mapel + tingkat kelas + semester, urut: paling spesifik dulu, lalu urutan input
+function bankFor(subjectId, gradeLevel, term) {
+  var g = String(gradeLevel || ''), t = String(term || '');
+  var list = T('description_bank').where('subject_id', subjectId).map(function (d, i) { return { d: d, i: i }; }).filter(function (x) {
+    var dg = bankGrade(x.d), dt = bankTerm(x.d);
+    return (dg === 'Semua' || dg === g) && (dt === 'Semua' || dt === t);
+  });
+  list.sort(function (a, b) {
+    var sa = (bankGrade(a.d) === g ? 2 : 0) + (bankTerm(a.d) === t ? 1 : 0), sb = (bankGrade(b.d) === g ? 2 : 0) + (bankTerm(b.d) === t ? 1 : 0);
+    return (sb - sa) || (a.i - b.i);
+  });
+  return list.map(function (x) { return x.d; });
+}
+// Isian bawaan deskripsi siswa yang belum diisi guru
+function bankDefault(subjectId, gradeLevel, term) {
+  var list = bankFor(subjectId, gradeLevel, term);
+  var m = list.filter(function (d) { return d.kind === 'dikuasai'; })[0] || list.filter(function (d) { return !d.kind; })[0] || null;
+  var i = list.filter(function (d) { return d.kind === 'ditingkatkan'; })[0] || list.filter(function (d) { return !d.kind && d !== m; })[0] || null;
+  return { mastered: m ? m.text : null, improve: i ? i.text : null };
+}
+function bankDefaultsOn(settings) { return truthy(settings.deskripsi_otomatis_bank) && (settings.mode_deskripsi || 'template') === 'template'; }
+
 function r_listBank(ctx) {
   var subs = T('subjects');
-  var rows = T('description_bank').rows();
+  var rows = T('description_bank').rows().map(function (d, i) { return { d: d, i: i }; });
   if (ctx.query.subject_id) {
     var sid = requireId(ctx.query.subject_id);
     assertSubjectAccess(ctx, sid);
-    rows = rows.filter(function (d) { return d.subject_id === sid; });
+    rows = rows.filter(function (x) { return x.d.subject_id === sid; });
   } else if (!ctx.isAdmin) {
     var tid = ctx.user.teacher_id;
     var allow = new Set(T('teacher_assignments').where('teacher_id', tid).map(function (a) { return a.subject_id; }).concat(T('teacher_subjects').where('teacher_id', tid).map(function (a) { return a.subject_id; })));
-    rows = rows.filter(function (d) { return allow.has(d.subject_id); });
+    rows = rows.filter(function (x) { return allow.has(x.d.subject_id); });
   }
-  return sortBy(rows.map(function (d) { var s = subs.get(d.subject_id) || {}; return Object.assign({}, d, { subject_name: s.name, subject_code: s.code, _o: s.sort_order }); }),
-    [function (d) { return d._o; }, function (d) { return d.grade_level; }, function (d) { return d.text; }]);
+  var kindOrder = { dikuasai: 0, ditingkatkan: 1 };
+  return sortBy(rows.map(function (x) { var d = x.d, s = subs.get(d.subject_id) || {}; return Object.assign({}, d, { grade_level: bankGrade(d), term: bankTerm(d), kind: d.kind || '', subject_name: s.name, subject_code: s.code, _o: s.sort_order, _i: x.i }); }),
+    [function (d) { return d._o; }, function (d) { return d.grade_level === 'Semua' ? 0 : Number(d.grade_level); }, function (d) { return d.term === 'Semua' ? 0 : Number(d.term); }, function (d) { return d.kind in kindOrder ? kindOrder[d.kind] : 2; }, function (d) { return d._i; }]);
 }
 
 function r_saveBank(ctx) {
   var items = Array.isArray(ctx.body.items) ? ctx.body.items : [ctx.body];
+  if (items.length > 2000) throw bad('Maksimal 2000 deskripsi per penyimpanan');
   var ids = [];
-  items.forEach(function (it) {
-    var v = clean(it, { subject_id: { type: 'id', required: true, label: 'Mapel' }, grade_level: { type: 'string', max: 10, default: 'Semua', label: 'Tingkat' }, text: { type: 'text', required: true, max: 500, label: 'Teks deskripsi' } });
-    assertSubjectAccess(ctx, v.subject_id);
-    if (it.id) {
-      var old = T('description_bank').get(requireId(it.id));
-      if (!old) throw notFound('Deskripsi tidak ditemukan');
-      assertSubjectAccess(ctx, old.subject_id);
-      T('description_bank').update(old, Object.assign(v, { updated_at: nowIso() }));
-      ids.push(old.id);
-    } else ids.push(T('description_bank').insert(Object.assign(v, { created_by: ctx.user.full_name })).id);
+  items.forEach(function (it, n) {
+    try {
+      var v = clean(it, { subject_id: { type: 'id', required: true, label: 'Mapel' }, text: { type: 'text', required: true, max: 500, label: 'Teks deskripsi' } });
+      v.grade_level = normBankGrade(it.grade_level);
+      v.term = normBankTerm(it.term);
+      v.kind = normBankKind(it.kind) || null;
+      assertSubjectAccess(ctx, v.subject_id);
+      if (it.id) {
+        var old = T('description_bank').get(requireId(it.id));
+        if (!old) throw notFound('Deskripsi tidak ditemukan');
+        assertSubjectAccess(ctx, old.subject_id);
+        T('description_bank').update(old, Object.assign(v, { updated_at: nowIso() }));
+        ids.push(old.id);
+      } else ids.push(T('description_bank').insert(Object.assign(v, { created_by: ctx.user.full_name })).id);
+    } catch (e) {
+      if (e instanceof HttpError && items.length > 1) e.message = 'Baris ' + (n + 1) + ': ' + e.message;
+      throw e;
+    }
   });
   audit(ctx, 'Simpan bank deskripsi', { entity: 'description_bank', detail: items.length + ' deskripsi' });
   return { ids: ids };
@@ -2853,6 +2915,7 @@ function r_reportData(ctx) {
   sortBy(eks, [function (e) { return e.sort_order; }, function (e) { return e.name; }]);
   var picks = bySemesterClass('report_pickups', sem.id, set);
   var ctMap = new Map(comments.map(function (x) { return [x.student_id + '|' + x.subject_id, x]; }));
+  var useBank = bankDefaultsOn(settings), bankDef = new Map();
   var out = students.map(function (s, i) {
     var grades = {}, skills = {}, details = {};
     subjects.forEach(function (sb) {
@@ -2861,7 +2924,9 @@ function r_reportData(ctx) {
       details[sb.id] = r ? { complete: r.complete, provisional: r.provisional, locked: r.locked } : null;
       if (skill) { var k = skill.get(sb.id + '|' + s.id); skills[sb.id] = k ? k.final : null; }
       var cm = ctMap.get(s.id + '|' + sb.id);
-      if (cm) details[sb.id] = Object.assign({}, details[sb.id] || {}, { comment: { mastered: cm.mastered, improve: cm.improve, custom_text: cm.custom_text } });
+      if (cm && !cm.mastered && !cm.improve && !cm.custom_text) cm = null;
+      if (!cm && useBank) { if (!bankDef.has(sb.id)) bankDef.set(sb.id, bankDefault(sb.id, c.grade_level, sem.term)); var bd = bankDef.get(sb.id); if (bd.mastered || bd.improve) cm = { mastered: bd.mastered, improve: bd.improve, custom_text: null, auto: true }; }
+      if (cm) details[sb.id] = Object.assign({}, details[sb.id] || {}, { comment: { mastered: cm.mastered, improve: cm.improve, custom_text: cm.custom_text, auto: !!cm.auto } });
     });
     return Object.assign({}, s, {
       grades: grades, skills: skill ? skills : null, details: details, total: rows[i].total, count: rows[i].count, average: rows[i].average, rank: rows[i].rank,
@@ -3015,7 +3080,8 @@ function r_listComments(ctx) {
   var fin = finalizedSet(sem.id);
   return {
     semester: sem, class: cls, report_type_set: !!sem.report_assessment_type_id, subject: copyRow(T('subjects').get(subjectId)),
-    bank: sortBy(T('description_bank').where('subject_id', subjectId).filter(function (d) { return d.grade_level === 'Semua' || d.grade_level === String(cls.grade_level); }).map(copyRow), [function (d) { return d.text; }]),
+    bank: bankFor(subjectId, cls.grade_level, sem.term).map(function (d) { return Object.assign({}, d, { grade_level: bankGrade(d), term: bankTerm(d), kind: d.kind || '' }); }),
+    bank_default: bankDefault(subjectId, cls.grade_level, sem.term),
     scales: T('grade_scales').rows().map(copyRow),
     students: students.map(function (s) {
       var r = finals.get(subjectId + '|' + s.id);
@@ -3148,6 +3214,12 @@ function r_cekNilai(ctx) {
     nT = g.students.length;
   }
   var comments = T('teacher_comments').where('student_id', student.id).filter(function (x) { return x.semester_id === sem.id; });
+  var commentOrBank = function (cm, sid) {
+    if (cm && (cm.mastered || cm.improve || cm.custom_text)) return cm;
+    if (!bankDefaultsOn(settings)) return cm;
+    var bd = bankDefault(sid, c.grade_level, sem.term);
+    return bd.mastered || bd.improve ? { mastered: bd.mastered, improve: bd.improve, custom_text: null } : cm;
+  };
   var card = rowFor('report_cards', student.id, sem.id);
   var att = rowFor('attendance', student.id, sem.id);
   var eksT = T('extracurriculars');
@@ -3163,7 +3235,7 @@ function r_cekNilai(ctx) {
       var k = kktpOf(sb);
       return {
         nama: sb.name, kelompok: sb.group_name, kktp: k, nilai: v, predikat: gp ? gp.predicate : null, tuntas: v !== null && v !== undefined ? v >= k : null,
-        deskripsi: describe({ settings: settings, nama: student.name, mapel: sb.name, score: v, comment: comments.filter(function (x) { return x.subject_id === sb.id; })[0], scales: sc, style: 'kementerian' })
+        deskripsi: describe({ settings: settings, nama: student.name, mapel: sb.name, score: v, comment: commentOrBank(comments.filter(function (x) { return x.subject_id === sb.id; })[0], sb.id), scales: sc, style: 'kementerian' })
       };
     }),
     ringkasan: { jumlah: me.total, rata: me.average, terisi: me.count, jumlah_mapel: subjects.length, rank_kelas: showRank ? me.rank : null, jumlah_kelas: cs.students.length, rank_tingkat: rankT, jumlah_tingkat: nT },
@@ -3514,7 +3586,7 @@ function r_importLegacy(ctx) {
     var sb = subjects.get(upKey(ds.Kode_Mapel));
     if (!sb || !nrm(ds.Teks) || bankHave.has(sb.id + '|' + nrm(ds.Teks))) return;
     bankHave.add(sb.id + '|' + nrm(ds.Teks));
-    T('description_bank').insert({ subject_id: sb.id, grade_level: nrm(ds.Tingkat) || 'Semua', text: nrm(ds.Teks), created_by: nrm(ds.Dibuat_Oleh) || 'Impor' });
+    T('description_bank').insert({ subject_id: sb.id, grade_level: (function () { try { return normBankGrade(ds.Tingkat); } catch (e) { return 'Semua'; } })(), text: nrm(ds.Teks), created_by: nrm(ds.Dibuat_Oleh) || 'Impor' });
     rep.bank++;
   });
   var ekskul = new Map(T('extracurriculars').rows().map(function (e) { return [upKey(e.name), e]; }));

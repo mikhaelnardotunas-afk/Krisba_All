@@ -3,7 +3,8 @@ import { get, post, put, api, qs } from '../api.js';
 import { App, pageHead } from '../app.js';
 import { icon, esc, toast, errorToast, openModal, confirmDialog, DataTable, fmtDate, fmtNum, $, $$, busy, downloadBlob, withLoading, formHtml, readForm, promptDialog } from '../ui.js';
 import { refs, invalidate, remember } from '../common.js';
-import { readSpreadsheet, rowsToObjects, downloadTemplate, exportWorkbook } from '../shared/xlsx.js';
+import { exportWorkbook } from '../shared/xlsx.js';
+import { ENTITIES, serverImport, serverTemplate, serverExport } from '../shared/importer.js';
 
 // ===================== RIWAYAT AKTIVITAS =====================
 export async function auditPage(el, params) {
@@ -168,6 +169,7 @@ const SETTING_GROUPS = [
   ]],
   ['Deskripsi & Sikap', 'pen', [
     { name: 'mode_deskripsi', label: 'Sumber deskripsi capaian', type: 'select', full: true, options: [{ value: 'template', label: 'Template + bank deskripsi (guru memilih), otomatis bila kosong' }, { value: 'otomatis', label: 'Otomatis berdasarkan rentang nilai / predikat' }, { value: 'manual', label: 'Manual diketik guru' }] },
+    { name: 'deskripsi_otomatis_bank', label: 'Deskripsi terisi otomatis dari Bank Deskripsi', type: 'switch', full: true, help: 'Siswa yang belum diisi guru otomatis memakai deskripsi bank (sesuai mapel, kelas & semester; jenis Dikuasai / Ditingkatkan). Guru tetap dapat mengubahnya.' },
     { name: 'format_deskripsi', label: 'Pola kalimat format semester', type: 'textarea', full: true, rows: 2, help: '{NAMA} {KATA} {KATA_KECIL} {PREDIKAT} {DIKUASAI} {DITINGKATKAN}' },
     { name: 'format_deskripsi_kementerian', label: 'Pola kalimat format kementerian', type: 'textarea', full: true, rows: 2 },
     { name: 'sikap_spiritual_predikat', label: 'Predikat sikap spiritual bawaan' }, { name: 'sikap_sosial_predikat', label: 'Predikat sikap sosial bawaan' },
@@ -236,47 +238,6 @@ export async function settingsPage(el) {
 }
 
 // ===================== IMPOR & EKSPOR =====================
-const ENTITIES = {
-  students: {
-    label: 'Data Siswa', map: { nis: ['nis'], nisn: ['nisn'], name: ['nama', 'namalengkap', 'namasiswa'], gender: ['jk', 'lp', 'jeniskelamin'], birth_place: ['tempatlahir'], birth_date: ['tanggallahir', 'tgllahir'], religion: ['agama'], address: ['alamat'], parent_name: ['namaorangtua', 'orangtua', 'namaortu'], parent_phone: ['hporangtua', 'nohp', 'hp'], class_name: ['kelas'], roll_no: ['noabsen', 'absen', 'no'], status: ['status'] },
-    headers: ['NO ABSEN', 'NIS', 'NISN', 'NAMA', 'JK', 'TEMPAT LAHIR', 'TANGGAL LAHIR', 'AGAMA', 'ALAMAT', 'NAMA ORANG TUA', 'HP ORANG TUA', 'KELAS', 'STATUS'],
-    sample: [[1, '2026001', '0012345678', 'ANDREAS LUMINTANG', 'L', 'Basaan', '2013-05-01', 'Kristen', 'Desa Basaan', 'Bapak Lumintang', '081234567890', 'VII A', 'aktif']],
-    notes: ['NISN atau NIS wajib diisi dan menjadi kunci pencocokan data lama.', 'Tanggal lahir format YYYY-MM-DD.', 'JK diisi L atau P.', 'KELAS harus sudah dibuat pada tahun pelajaran yang dipilih.', 'STATUS: aktif / pindah / keluar / lulus.'],
-    norm: r => ({ ...r, birth_date: normDate(r.birth_date) })
-  },
-  teachers: {
-    label: 'Data Guru', map: { nip: ['nip'], nuptk: ['nuptk'], name: ['nama', 'namaguru', 'namalengkap'], gender: ['jk', 'lp'], phone: ['hp', 'nohp', 'telepon'], email: ['email'], username: ['username'], password: ['password', 'passwordawal'], subjects: ['mapel', 'kodemapel', 'matapelajaran'] },
-    headers: ['NAMA', 'NIP', 'NUPTK', 'JK', 'HP', 'EMAIL', 'USERNAME', 'PASSWORD AWAL', 'MAPEL'],
-    sample: [['Laurita Ruindungan, S.Pd.Gr', '', '', 'P', '0812...', '', 'laurita', 'Guru2026x', 'MTK, IPA']],
-    notes: ['USERNAME & PASSWORD AWAL opsional; bila diisi akun login dibuat (password min. 8 karakter huruf & angka).', 'MAPEL berisi kode mapel dipisah koma.']
-  },
-  classes: {
-    label: 'Data Kelas', map: { name: ['kelas', 'namakelas'], grade_level: ['tingkat'], report_label: ['labelrapor', 'label'], homeroom: ['walikelas', 'wali'], sort_order: ['urut', 'urutan'] },
-    headers: ['KELAS', 'TINGKAT', 'LABEL RAPOR', 'WALI KELAS', 'URUT'], sample: [['VII A', 7, 'VII', 'Laurita Ruindungan, S.Pd.Gr', 1]], notes: ['WALI KELAS diisi nama/NIP/username guru yang sudah terdaftar.']
-  },
-  subjects: {
-    label: 'Mata Pelajaran', map: { code: ['kode', 'kodemapel'], name: ['nama', 'namamapel', 'matapelajaran'], group_name: ['kelompok'], kktp: ['kktp', 'kkm'], sort_order: ['urut', 'urutan'], active: ['aktif'] },
-    headers: ['KODE', 'NAMA', 'KELOMPOK', 'KKTP', 'URUT', 'AKTIF'], sample: [['MTK', 'Matematika', 'A', 70, 5, 'Y']], notes: ['AKTIF diisi Y/N.']
-  },
-  assignments: {
-    label: 'Pembagian Tugas', map: { teacher: ['guru', 'namaguru', 'nip', 'username'], subject: ['mapel', 'kodemapel', 'matapelajaran'], class_name: ['kelas'] },
-    headers: ['GURU', 'MAPEL', 'KELAS'], sample: [['Laurita Ruindungan, S.Pd.Gr', 'MTK', 'VII A']], notes: ['GURU: nama/NIP/username. MAPEL: kode atau nama. Berlaku untuk semester yang sedang dipilih.']
-  },
-  attendance: {
-    label: 'Kehadiran Siswa', map: { nisn: ['nisn'], nis: ['nis'], name: ['nama'], present: ['hadir'], sick: ['sakit', 's'], permit: ['izin', 'ijin', 'i'], absent: ['tidakhadir', 'alpa', 'tanpaketerangan', 'a'] },
-    headers: ['NO', 'NISN', 'NIS', 'NAMA', 'KELAS', 'HADIR', 'SAKIT', 'IZIN', 'TIDAK HADIR'], sample: [], notes: ['Format sama dengan aplikasi lama (NO;NISN;NIS;NAMA;KELAS;HADIR;SAKIT;IZIN;TIDAK HADIR).', 'Bisa file Excel atau CSV (pemisah ; , atau tab).', 'Berlaku untuk semester yang sedang dipilih.']
-  }
-};
-
-function normDate(v) {
-  const s = String(v || '').trim();
-  if (!s) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  const m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
-  if (m) { const y = m[3].length === 2 ? (Number(m[3]) > 50 ? '19' : '20') + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
-  return s;
-}
-
 export async function importPage(el, params) {
   const ent = ENTITIES[params.entity] ? params.entity : (remember('imp') || 'students');
   remember('imp', ent);
@@ -286,52 +247,16 @@ export async function importPage(el, params) {
     <div class="grid grid-2">
       <div class="card"><div class="card-head"><h3>${icon('upload')} Impor ${esc(E.label)}</h3></div><div class="card-body">
         <ol style="padding-left:18px;margin:0 0 12px" class="muted"><li>Unduh template, isi data.</li><li>Pilih file → periksa pratinjau & kesalahan.</li><li>Simpan.</li></ol>
-        <div class="btn-group"><button class="btn" id="im-tpl">${icon('file')}Unduh template</button><label class="btn btn-primary">${icon('upload')}Pilih file Excel/CSV<input type="file" id="im-file" accept=".xlsx,.xls,.csv,.txt" hidden></label></div>
+        <div class="btn-group"><button class="btn" id="im-tpl">${icon('file')}Unduh template</button><button class="btn btn-primary" id="im-file">${icon('upload')}Pilih file Excel/CSV</button></div>
         <label class="check mt-2"><input type="checkbox" id="im-upd"> Perbarui data lama yang sudah ada (bila tidak dicentang, data lama dilewati)</label>
         <div class="mt-2 muted" style="font-size:12.5px">${E.notes.map(n => '• ' + esc(n)).join('<br>')}</div></div></div>
       <div class="card"><div class="card-head"><h3>${icon('download')} Ekspor</h3></div><div class="card-body"><div class="btn-group">
         <button class="btn" data-x="students">${icon('student')}Siswa</button><button class="btn" data-x="teachers">${icon('teacher')}Guru</button><button class="btn" data-x="classes">${icon('class')}Kelas</button>
         <button class="btn" data-x="subjects">${icon('book')}Mapel</button><button class="btn" data-x="assignments">${icon('users')}Pembagian tugas</button></div>
-        <p class="muted mt-2" style="font-size:12.5px">Nilai siswa: ekspor dari <a href="#nilai">Lembar Nilai</a> atau <a href="#leger">Leger</a>. Seluruh data: menu <a href="#backup">Backup</a>.</p></div></div>
-    </div><div id="im-prev" class="mt-3"></div>`;
-  $('#im-tpl', el).onclick = () => downloadTemplate(`Template_${E.label.replace(/\s+/g, '_')}.xlsx`, E.headers, E.sample, E.notes);
-  let parsed = null;
-  $('#im-file', el).onchange = async e => {
-    const f = e.target.files[0];
-    if (!f) return;
-    try {
-      const book = await readSpreadsheet(f);
-      const aoa = book.sheets[book.names[0]];
-      const { rows, missing } = rowsToObjects(aoa, E.map);
-      parsed = rows.map(r => (E.norm ? E.norm(r) : r));
-      await preview(f.name, missing);
-    } catch (er) { errorToast(er); }
-    e.target.value = '';
-  };
-  const send = (dry, skip) => post('/import/' + ent, { rows: parsed, dry_run: dry, update_existing: $('#im-upd', el).checked, skip_errors: skip, semester_id: App.semester.id, year_id: App.semester.year_id }, { timeout: 180000 });
-  async function preview(name, missing) {
-    const r = await withLoading('Memvalidasi data...', () => send(true));
-    const box = $('#im-prev', el);
-    const s = r.summary;
-    box.innerHTML = `<div class="card"><div class="card-head"><h3>${icon('eye')} Pratinjau: ${esc(name)}</h3><div class="btn-group"><span class="badge green">${s.new} baru</span><span class="badge blue">${s.update} diperbarui</span><span class="badge gray">${s.skip} dilewati</span><span class="badge red">${s.error} error</span></div></div><div class="card-body">
-      ${missing.length ? `<div class="alert warn">${icon('alert')}<div>Kolom tidak ditemukan: ${missing.map(esc).join(', ')}</div></div>` : ''}
-      <div class="table-wrap" style="max-height:50vh"><table class="tbl tbl-compact"><thead><tr><th>Baris</th><th>Data</th><th>Aksi</th><th>Keterangan</th></tr></thead><tbody>
-      ${r.rows.map(x => `<tr><td>${parsed[x.index - 1]._row || x.index}</td><td>${esc(x.label)}</td><td>${{ new: '<span class="badge green">Baru</span>', update: '<span class="badge blue">Perbarui</span>', skip: '<span class="badge gray">Lewati</span>', error: '<span class="badge red">Error</span>' }[x.action]}</td><td style="font-size:12.5px">${x.messages.map(esc).join('; ')}</td></tr>`).join('')}</tbody></table></div>
-      <div class="btn-group mt-2"><button class="btn btn-primary" id="im-go"${s.new + s.update === 0 ? ' disabled' : ''}>${icon('save')}Simpan ${s.new + s.update} baris${s.error ? ' (lewati error)' : ''}</button><button class="btn" id="im-cancel">Batal</button></div></div></div>`;
-    $('#im-cancel', box).onclick = () => { box.innerHTML = ''; };
-    $('#im-go', box).onclick = ev => busy(ev.currentTarget, async () => {
-      try { const res = await send(false, true); toast(`Impor selesai: ${res.summary.new} baru, ${res.summary.update} diperbarui`, 'success'); box.innerHTML = ''; invalidate(); }
-      catch (er) { errorToast(er); }
-    });
-  }
-  $$('[data-x]', el).forEach(b => b.onclick = () => busy(b, async () => {
-    try {
-      const k = b.dataset.x;
-      if (k === 'students') { const rows = await get('/students' + qs({ year_id: App.semester.year_id })); return exportWorkbook('Siswa.xlsx', [{ name: 'Siswa', headers: ENTITIES.students.headers, rows: rows.map(r => [r.roll_no || '', r.nis || '', r.nisn || '', r.name, r.gender || '', r.birth_place || '', r.birth_date || '', r.religion || '', r.address || '', r.parent_name || '', r.parent_phone || '', r.class_name || '', r.status]), textCols: [1, 2, 10] }]); }
-      if (k === 'teachers') { const rows = await refs.teachers(); return exportWorkbook('Guru.xlsx', [{ name: 'Guru', headers: ['NAMA', 'NIP', 'NUPTK', 'JK', 'HP', 'EMAIL', 'USERNAME', 'MAPEL', 'WALI KELAS'], rows: rows.map(t => [t.name, t.nip || '', t.nuptk || '', t.gender || '', t.phone || '', t.email || '', t.username || '', t.subjects.map(s => s.code).join(', '), t.homeroom.join(', ')]), textCols: [1, 2, 4] }]); }
-      if (k === 'classes') { const rows = await refs.classes(); return exportWorkbook('Kelas.xlsx', [{ name: 'Kelas', headers: ['KELAS', 'TINGKAT', 'LABEL RAPOR', 'WALI KELAS', 'URUT', 'JUMLAH SISWA'], rows: rows.map(c => [c.name, c.grade_level, c.report_label || '', c.homeroom_name || '', c.sort_order, c.students]) }]); }
-      if (k === 'subjects') { const rows = await get('/subjects'); return exportWorkbook('Mapel.xlsx', [{ name: 'Mapel', headers: ENTITIES.subjects.headers, rows: rows.map(s => [s.code, s.name, s.group_name, s.kktp ?? '', s.sort_order, s.active ? 'Y' : 'N']) }]); }
-      if (k === 'assignments') { const rows = await get('/assignments' + qs({ semester_id: App.semester.id })); return exportWorkbook('Pembagian_Tugas.xlsx', [{ name: 'Tugas', title: 'PEMBAGIAN TUGAS MENGAJAR', subtitle: App.semLabel(), headers: ['GURU', 'MAPEL', 'KELAS'], rows: rows.map(a => [a.teacher_name, a.subject_code, a.class_name]) }]); }
-    } catch (er) { errorToast(er); }
-  }));
+        <p class="muted mt-2" style="font-size:12.5px">File ekspor memakai kolom yang sama dengan template sehingga bisa diedit lalu diimpor ulang (centang "Perbarui data lama").</p>
+        <p class="muted" style="font-size:12.5px">Impor/ekspor lain tersedia langsung di halamannya: <a href="#bank">Bank Deskripsi</a>, <a href="#ekskul">Ekstrakurikuler</a>, <a href="#wali">Wali Kelas</a>, <a href="#nilai">Lembar Nilai</a>, <a href="#deskripsi">Deskripsi Mapel</a>, <a href="#isian">Isian Wali Kelas</a>, <a href="#pengambilan">Pengambilan Rapor</a>. Seluruh data: menu <a href="#backup">Backup</a>.</p></div></div>
+    </div>`;
+  $('#im-tpl', el).onclick = e => busy(e.currentTarget, async () => { try { await serverTemplate(ent); } catch (er) { errorToast(er); } });
+  $('#im-file', el).onclick = e => busy(e.currentTarget, async () => { try { await serverImport(ent, { update: $('#im-upd', el).checked }); } catch (er) { errorToast(er); } });
+  $$('[data-x]', el).forEach(b => b.onclick = () => busy(b, async () => { try { await serverExport(b.dataset.x); } catch (er) { errorToast(er); } }));
 }

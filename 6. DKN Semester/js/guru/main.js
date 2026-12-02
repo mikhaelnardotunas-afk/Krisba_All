@@ -126,7 +126,7 @@ async function rekap(el, params) {
 // ---------- Deskripsi rapor ----------
 async function deskripsi(el, params) {
   const p = await picker(el, params, 'deskripsi', { withType: false });
-  el.innerHTML = pageHead('Deskripsi Rapor', 'Pilih kompetensi paling dikuasai & perlu ditingkatkan untuk setiap siswa.', `<a class="btn" href="#bank">${icon('book')}Bank deskripsi</a>`) + p.html + '<div class="card"><div class="card-body" id="out"></div></div>';
+  el.innerHTML = pageHead('Deskripsi Rapor', 'Deskripsi terisi otomatis dari Bank Deskripsi (sesuai mapel, kelas & semester). Ubah pilihan atau edit langsung kalimatnya, lalu Simpan. Tersedia template, impor & ekspor Excel.', `<a class="btn" href="#bank">${icon('book')}Bank deskripsi</a>`) + p.html + '<div class="card"><div class="card-body" id="out"></div></div>';
   p.bind();
   if (!p.ok) { $('#out', el).innerHTML = emptyBlock('Belum ada tugas mengajar', '', 'class'); return; }
   await mountDeskripsi($('#out', el), { semesterId: App.semester.id, subjectId: p.subjectId, classId: p.classId });
@@ -134,7 +134,7 @@ async function deskripsi(el, params) {
 
 async function bank(el, params) {
   const asg = await myAssignments();
-  const subs = [...new Map(asg.map(a => [a.subject_id, { id: a.subject_id, name: a.subject_name }])).values()];
+  const subs = [...new Map(asg.map(a => [a.subject_id, { id: a.subject_id, name: a.subject_name, code: a.subject_code }])).values()];
   const m = await import('../admin/master.js');
   await m.bankPage(el, params, { forGuru: true, subjectsList: subs });
 }

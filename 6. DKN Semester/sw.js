@@ -1,8 +1,8 @@
 // Service worker: menyimpan file aplikasi (bukan data API) agar halaman tetap terbuka saat sinyal lemah.
 // Data nilai yang belum terkirim disimpan sementara di localStorage oleh halaman input nilai.
-const CACHE = 'sipas-v1';
+const CACHE = 'sipas-v2';
 const CORE = ['index.html', 'admin.html', 'guru.html', 'cek-nilai.html', 'css/app.css', 'css/print.css', 'js/config.js', 'js/api.js', 'js/ui.js', 'js/app.js',
-  'js/shared/describe.js', 'js/shared/grid.js', 'js/shared/rapor.js', 'js/shared/xlsx.js', 'js/shared/print.js', 'assets/logo_left.png', 'assets/logo_right.png'];
+  'js/shared/describe.js', 'js/shared/grid.js', 'js/shared/rapor.js', 'js/shared/xlsx.js', 'js/shared/importer.js', 'js/shared/print.js', 'assets/logo_left.png', 'assets/logo_right.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE).catch(() => {})).then(() => self.skipWaiting()));
