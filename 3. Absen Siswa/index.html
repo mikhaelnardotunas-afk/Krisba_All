@@ -157,6 +157,7 @@
             <div class="flex gap-2 mb-4">
                 <button id="btn-mode-umum" onclick="setRekapMode('umum')" class="flex-1 p-3 rounded-xl font-bold text-sm shadow-md bg-blue-600 text-white transition">📊 Rekap Umum</button>
                 <button id="btn-mode-siswa" onclick="setRekapMode('siswa')" class="flex-1 p-3 rounded-xl font-bold text-sm shadow-md bg-gray-200 text-gray-700 transition">🧑‍🎓 Rekap Siswa</button>
+                <button id="btn-mode-excel" onclick="setRekapMode('excel')" class="flex-1 p-3 rounded-xl font-bold text-sm shadow-md bg-gray-200 text-gray-700 transition">📥 Excel</button>
             </div>
 
             <!-- [BARU] MODE: REKAP UMUM -->
@@ -256,6 +257,45 @@
                     <button onclick="exportPNGSiswa()" class="w-full bg-green-600 text-white p-4 rounded-xl font-bold active:bg-green-700 flex justify-center items-center gap-2 shadow-md">
                         <span class="text-xl">🖼️</span> Export & Download PNG
                     </button>
+                </div>
+            </div>
+
+            <!-- [BARU] MODE: DOWNLOAD LAPORAN KEHADIRAN (EXCEL) -->
+            <div id="mode-excel" class="hidden-page">
+                <div class="bg-emerald-50 p-4 rounded-xl mb-4 border border-emerald-100 shadow-sm text-sm">
+                    <div class="flex justify-between items-center mb-1">
+                        <label class="block font-bold text-gray-600">PILIH KELAS</label>
+                        <label class="text-xs font-bold text-emerald-700"><input type="checkbox" id="xl-semua-kelas" class="mr-1" onchange="document.querySelectorAll('.chk-kelas-xl').forEach(cb => cb.checked = this.checked)"> Pilih semua</label>
+                    </div>
+                    <div id="filter-kelas-xl" class="flex flex-wrap gap-2 mb-3"></div>
+
+                    <label class="block font-bold text-gray-600 mb-1">PERIODE</label>
+                    <div class="grid grid-cols-3 gap-2 mb-2">
+                        <label class="bg-white px-2 py-2 border border-gray-300 rounded-lg shadow-sm font-bold text-gray-700 text-center text-xs"><input type="radio" name="xl-periode" value="rentang" class="mr-1" checked onchange="ubahPeriodeXl()">Rentang</label>
+                        <label class="bg-white px-2 py-2 border border-gray-300 rounded-lg shadow-sm font-bold text-gray-700 text-center text-xs"><input type="radio" name="xl-periode" value="bulan" class="mr-1" onchange="ubahPeriodeXl()">Bulan</label>
+                        <label class="bg-white px-2 py-2 border border-gray-300 rounded-lg shadow-sm font-bold text-gray-700 text-center text-xs"><input type="radio" name="xl-periode" value="semester" class="mr-1" onchange="ubahPeriodeXl()">Semester</label>
+                    </div>
+                    <div id="xl-box-rentang" class="flex gap-2 mb-3">
+                        <input type="date" id="xl-start" class="w-full border border-gray-300 p-2 rounded-lg bg-white">
+                        <span class="self-center font-bold">-</span>
+                        <input type="date" id="xl-end" class="w-full border border-gray-300 p-2 rounded-lg bg-white">
+                    </div>
+                    <div id="xl-box-bulan" class="hidden-page mb-3">
+                        <input type="month" id="xl-bulan" class="w-full border border-gray-300 p-2 rounded-lg bg-white">
+                    </div>
+                    <div id="xl-box-semester" class="hidden-page mb-3 flex gap-2">
+                        <select id="xl-ta" class="w-full border border-gray-300 p-2 rounded-lg bg-white"></select>
+                        <select id="xl-smt" class="w-full border border-gray-300 p-2 rounded-lg bg-white">
+                            <option value="Ganjil">Ganjil (Jul–Des)</option>
+                            <option value="Genap">Genap (Jan–Jun)</option>
+                        </select>
+                    </div>
+
+                    <label class="block font-bold text-gray-600 mb-1">DASAR PERHITUNGAN</label>
+                    <select id="xl-mapel" class="w-full border border-gray-300 p-2 rounded-lg bg-white mb-2"></select>
+                    <p class="text-[11px] text-gray-500 mb-4 leading-snug">Dihitung per hari: bila dalam 1 hari siswa punya beberapa catatan, prioritasnya Hadir &gt; Sakit &gt; Izin &gt; Alpa (Tanpa Keterangan). Satu kelas = satu file Excel.</p>
+
+                    <button onclick="downloadExcelKehadiran()" class="w-full bg-emerald-600 text-white p-3 rounded-xl font-bold active:bg-emerald-700 shadow-md">📥 Download Excel</button>
                 </div>
             </div>
         </div>
@@ -1444,6 +1484,26 @@
             const btnSiswa = document.getElementById('btn-mode-siswa');
             const areaUmum = document.getElementById('mode-umum');
             const areaSiswa = document.getElementById('mode-siswa');
+            const btnExcel = document.getElementById('btn-mode-excel');
+            const areaExcel = document.getElementById('mode-excel');
+
+            areaExcel.classList.add('hidden-page');
+            btnExcel.classList.add('bg-gray-200', 'text-gray-700');
+            btnExcel.classList.remove('bg-emerald-600', 'text-white');
+
+            if (mode === 'excel') {
+                areaUmum.classList.add('hidden-page');
+                areaSiswa.classList.add('hidden-page');
+                areaExcel.classList.remove('hidden-page');
+                btnExcel.classList.add('bg-emerald-600', 'text-white');
+                btnExcel.classList.remove('bg-gray-200', 'text-gray-700');
+                [btnUmum, btnSiswa].forEach(b => {
+                    b.classList.add('bg-gray-200', 'text-gray-700');
+                    b.classList.remove('bg-blue-600', 'bg-green-600', 'text-white');
+                });
+                siapkanFormExcel();
+                return;
+            }
 
             if (mode === 'siswa') {
                 areaUmum.classList.add('hidden-page');
@@ -1647,6 +1707,238 @@
             }).catch(err => {
                 Swal.fire('Error', 'Gagal membuat gambar PNG.', 'error');
             });
+        }
+
+        // ==================== [BARU] DOWNLOAD LAPORAN KEHADIRAN (EXCEL) ====================
+        const XLSX_LIB_URL = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
+
+        function muatLibXlsx() {
+            if (window.XLSX && window.XLSX.utils) return Promise.resolve(window.XLSX);
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = XLSX_LIB_URL;
+                s.onload = () => resolve(window.XLSX);
+                s.onerror = () => reject(new Error('Gagal memuat library Excel'));
+                document.head.appendChild(s);
+            });
+        }
+
+        function pad2(n) { return String(n).padStart(2, '0'); }
+
+        function tahunAjaranDari(tglIso) {
+            const [y, m] = tglIso.split('-').map(Number);
+            return m >= 7 ? `${y}/${y + 1}` : `${y - 1}/${y}`;
+        }
+
+        async function siapkanFormExcel() {
+            const siswas = await db.siswa.toArray();
+            const mapels = await db.mapel.toArray();
+            const kelasList = [...new Set(siswas.map(s => s.kelas).filter(Boolean))].sort();
+            document.getElementById('filter-kelas-xl').innerHTML = kelasList.map(k =>
+                `<label class="bg-white px-3 py-1 border border-gray-300 rounded-lg shadow-sm font-bold text-gray-700"><input type="checkbox" value="${k}" class="chk-kelas-xl mr-1"> ${k}</label>`
+            ).join('') || '<span class="text-xs text-gray-500">Belum ada data kelas. Tekan 🔄 Update Data.</span>';
+            document.getElementById('xl-semua-kelas').checked = false;
+
+            document.getElementById('xl-mapel').innerHTML =
+                '<option value="">Semua mapel / sesi</option>' +
+                mapels.map(m => `<option value="${m.nama}">Hanya: ${m.nama}</option>`).join('');
+
+            const now = new Date();
+            const tglHariIni = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+            if (!document.getElementById('xl-start').value) document.getElementById('xl-start').value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`;
+            if (!document.getElementById('xl-end').value) document.getElementById('xl-end').value = tglHariIni;
+            if (!document.getElementById('xl-bulan').value) document.getElementById('xl-bulan').value = tglHariIni.slice(0, 7);
+
+            const taSekarang = tahunAjaranDari(tglHariIni);
+            const yAwal = Number(taSekarang.split('/')[0]);
+            let opsiTa = '';
+            for (let y = yAwal + 1; y >= yAwal - 3; y--) {
+                const ta = `${y}/${y + 1}`;
+                opsiTa += `<option value="${ta}" ${ta === taSekarang ? 'selected' : ''}>${ta}</option>`;
+            }
+            document.getElementById('xl-ta').innerHTML = opsiTa;
+            document.getElementById('xl-smt').value = (now.getMonth() + 1) >= 7 ? 'Ganjil' : 'Genap';
+            ubahPeriodeXl();
+        }
+
+        function ubahPeriodeXl() {
+            const mode = document.querySelector('input[name="xl-periode"]:checked').value;
+            ['rentang', 'bulan', 'semester'].forEach(m =>
+                document.getElementById('xl-box-' + m).classList.toggle('hidden-page', m !== mode));
+        }
+
+        // Menghasilkan { mulai, akhir, tahunAjaran, semester } dari pilihan periode
+        function ambilPeriodeXl() {
+            const mode = document.querySelector('input[name="xl-periode"]:checked').value;
+            let mulai, akhir, tahunAjaran, semester;
+            if (mode === 'bulan') {
+                const b = document.getElementById('xl-bulan').value;
+                if (!b) return null;
+                const [y, m] = b.split('-').map(Number);
+                const hariAkhir = new Date(y, m, 0).getDate();
+                mulai = `${y}-${pad2(m)}-01`;
+                akhir = `${y}-${pad2(m)}-${pad2(hariAkhir)}`;
+            } else if (mode === 'semester') {
+                tahunAjaran = document.getElementById('xl-ta').value;
+                semester = document.getElementById('xl-smt').value;
+                const y = Number(tahunAjaran.split('/')[0]);
+                if (semester === 'Ganjil') { mulai = `${y}-07-01`; akhir = `${y}-12-31`; }
+                else { mulai = `${y + 1}-01-01`; akhir = `${y + 1}-06-30`; }
+            } else {
+                mulai = document.getElementById('xl-start').value;
+                akhir = document.getElementById('xl-end').value;
+                if (!mulai || !akhir) return null;
+                if (mulai > akhir) [mulai, akhir] = [akhir, mulai];
+            }
+            if (!tahunAjaran) tahunAjaran = tahunAjaranDari(mulai);
+            if (!semester) semester = Number(mulai.split('-')[1]) >= 7 ? 'Ganjil' : 'Genap';
+            return { mulai, akhir, tahunAjaran, semester };
+        }
+
+        function namaFileAman(s) {
+            return String(s).replace(/[\\/:*?"<>|]/g, '-').trim();
+        }
+
+        function formatTglFile(iso) {
+            const [y, m, d] = iso.split('-');
+            return `${d}-${m}-${y}`;
+        }
+
+        async function downloadExcelKehadiran() {
+            const kelasDipilih = Array.from(document.querySelectorAll('.chk-kelas-xl:checked')).map(cb => cb.value);
+            if (kelasDipilih.length === 0) return Swal.fire('Peringatan', 'Pilih minimal 1 kelas!', 'warning');
+            const periode = ambilPeriodeXl();
+            if (!periode) return Swal.fire('Peringatan', 'Lengkapi periode laporan!', 'warning');
+            const mapelDasar = document.getElementById('xl-mapel').value;
+
+            const belumSync = await db.absen.count();
+            if (belumSync > 0) {
+                const lanjut = await Swal.fire({
+                    title: 'Ada data belum sync',
+                    text: `${belumSync} data absen di HP ini belum dikirim ke server dan tidak akan ikut dihitung. Lanjutkan?`,
+                    icon: 'warning', showCancelButton: true, confirmButtonText: 'Lanjut', cancelButtonText: 'Batal'
+                });
+                if (!lanjut.isConfirmed) return;
+            }
+
+            Swal.fire({ title: 'Menyiapkan Excel...', text: 'Menarik data dari server', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+            let XLSX, res;
+            try {
+                XLSX = await muatLibXlsx();
+                const response = await fetch(SCRIPT_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({ action: 'get_laporan', tglMulai: periode.mulai, tglAkhir: periode.akhir })
+                });
+                res = await response.json();
+            } catch (err) {
+                return Swal.fire('Gagal', 'Pastikan koneksi internet aktif.', 'error');
+            }
+            if (res.status !== 'success') return Swal.fire('Gagal', res.message || 'Terjadi kesalahan pada server.', 'error');
+
+            // Status harian per siswa: Hadir > Sakit > Izin > Alpa
+            const prioritas = { Hadir: 4, Sakit: 3, Izin: 2, Alpa: 1 };
+            const harian = {}; // nis -> { tanggal -> status }
+            const infoRecord = {}; // nis -> {nama, kelas} (untuk siswa yang tidak ada di data induk)
+            res.data.forEach(item => {
+                if (!prioritas[item.status]) return;
+                if (mapelDasar && item.mapel !== mapelDasar) return;
+                if (!item.tanggal || item.tanggal < periode.mulai || item.tanggal > periode.akhir) return;
+                const nis = String(item.nis);
+                harian[nis] = harian[nis] || {};
+                const lama = harian[nis][item.tanggal];
+                if (!lama || prioritas[item.status] > prioritas[lama]) harian[nis][item.tanggal] = item.status;
+                infoRecord[nis] = { nama: item.nama, kelas: item.kelas };
+            });
+
+            const semuaSiswa = await db.siswa.toArray();
+            const nisInduk = new Set(semuaSiswa.map(s => String(s.nis)));
+            const akhiran = `${formatTglFile(periode.mulai)}_sd_${formatTglFile(periode.akhir)}`;
+            let jumlahFile = 0;
+
+            for (const kelas of kelasDipilih) {
+                const daftar = semuaSiswa
+                    .filter(s => s.kelas === kelas)
+                    .map(s => ({ nis: String(s.nis), nama: s.nama }));
+                // siswa yang punya catatan di kelas ini tapi sudah tidak ada di data induk
+                Object.keys(infoRecord).forEach(nis => {
+                    if (!nisInduk.has(nis) && infoRecord[nis].kelas === kelas) daftar.push({ nis, nama: infoRecord[nis].nama });
+                });
+                daftar.sort((a, b) => a.nis.localeCompare(b.nis, 'id', { numeric: true }));
+
+                const baris = daftar.map(s => {
+                    const h = { hadir: 0, sakit: 0, izin: 0, alpa: 0 };
+                    Object.values(harian[s.nis] || {}).forEach(st => {
+                        if (st === 'Hadir') h.hadir++;
+                        else if (st === 'Sakit') h.sakit++;
+                        else if (st === 'Izin') h.izin++;
+                        else if (st === 'Alpa') h.alpa++;
+                    });
+                    return Object.assign({ nisn: '', nis: s.nis, nama: s.nama }, h);
+                });
+
+                const wb = buatWorkbookKehadiran(XLSX, kelas, baris, periode);
+                XLSX.writeFile(wb, `${namaFileAman(kelas)}_${akhiran}.xlsx`);
+                jumlahFile++;
+                if (kelasDipilih.length > 1) await new Promise(r => setTimeout(r, 600));
+            }
+
+            Swal.fire('Selesai', `${jumlahFile} file Excel diunduh (periode ${formatTglFile(periode.mulai)} s/d ${formatTglFile(periode.akhir)}).` +
+                (jumlahFile > 1 ? '\nBila browser bertanya, izinkan "unduh banyak file".' : ''), 'success');
+        }
+
+        // ---- Pembuat file Excel sesuai Template_Kehadiran.xlsx ----
+        function buatWorkbookKehadiran(XLSX, kelas, baris, infoPetunjuk) {
+            const B = { style: 'thin', color: { rgb: 'B0B8C4' } };
+            const font = { name: 'Calibri', sz: 11 };
+            const sHeader = {
+                font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
+                fill: { patternType: 'solid', fgColor: { rgb: '102A4C' } },
+                border: { left: B, right: B, top: B, bottom: { style: 'medium', color: { rgb: 'C9A227' } } },
+                alignment: { horizontal: 'center', vertical: 'center', wrapText: true }
+            };
+            const sel = (zebra, rata) => {
+                const s = { font, border: { left: B, right: B, top: B, bottom: B }, alignment: { horizontal: rata, vertical: 'center' } };
+                if (zebra) s.fill = { patternType: 'solid', fgColor: { rgb: 'F4F7FB' } };
+                return s;
+            };
+
+            // Sheet "Data"
+            const judul = ['NO', 'NISN', 'NIS', 'NAMA', 'HADIR', 'SAKIT', 'IZIN', 'TANPA KETERANGAN'];
+            const ws = {};
+            judul.forEach((j, c) => { ws[XLSX.utils.encode_cell({ r: 0, c })] = { t: 's', v: j, s: sHeader }; });
+            baris.forEach((b, i) => {
+                const r = i + 1, zebra = (i % 2 === 1);
+                const nilai = [i + 1, b.nisn || '', b.nis || '', b.nama || '', b.hadir, b.sakit, b.izin, b.alpa];
+                nilai.forEach((v, c) => {
+                    const isAngka = (c === 0 || c >= 4);
+                    ws[XLSX.utils.encode_cell({ r, c })] = isAngka
+                        ? { t: 'n', v: Number(v) || 0, s: sel(zebra, c === 0 ? 'center' : 'left') }
+                        : { t: 's', v: String(v), z: '@', s: sel(zebra, 'left') };
+                });
+            });
+            ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(baris.length, 1), c: 7 } });
+            ws['!cols'] = [5.83, 14.83, 10.83, 32.83, 10.83, 10.83, 10.83, 10.83].map(w => ({ wch: w - 0.83 }));
+
+            // Sheet "Petunjuk"
+            const teks = [
+                'Petunjuk Pengisian',
+                `Kehadiran · Kelas ${kelas} · ${infoPetunjuk.tahunAjaran} · ${infoPetunjuk.semester}`,
+                'Siswa dicocokkan berdasarkan NISN, NIS, lalu nama. Jangan mengubah judul kolom.',
+                'Isi jumlah hari (bilangan bulat 0-366).',
+                'Hari efektif dapat diatur admin di Pengaturan Sekolah.',
+                'Sel yang dikosongkan akan mengosongkan isian tersebut. Hapus kolomnya bila tidak ingin mengubah isian itu.'
+            ];
+            const ws2 = {};
+            teks.forEach((t, r) => { ws2['A' + (r + 1)] = { t: 's', v: t, s: r === 0 ? sHeader : sel(r % 2 === 0, 'left') }; });
+            ws2['!ref'] = 'A1:A' + teks.length;
+            ws2['!cols'] = [{ wch: 110 }];
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Data');
+            XLSX.utils.book_append_sheet(wb, ws2, 'Petunjuk');
+            return wb;
         }
 
         async function loadKelasMapelAbsen() {
